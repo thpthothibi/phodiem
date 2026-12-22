@@ -21,7 +21,7 @@ function renderReports(){
   for(const c of subjectCharts)c.destroy();subjectCharts=[];
   const rows=filtered(),subjects=unique(rows.map(r=>r.subject)),width=Number($('binWidth').value);
   reportList=subjects.map(subject=>{const data=rows.filter(r=>r.subject===subject);return {subject,data,stats:detailedStats(data),hist:scoreHistogram(data,width)};});
-  $('reportScope').textContent=scopeText();$('exportPdf').disabled=!rows.length;if($('schoolYear'))$('schoolYear').textContent=$('year').value.replace('-','–');if($('totalStats')){$('totalStats').innerHTML=rows.length?'<table><tbody>'+statRows(detailedStats(rows)).map(v=>'<tr><th scope="row">'+esc(v[0])+'</th><td>'+esc(v[1])+'</td></tr>').join('')+'</tbody></table>':'<p class="total-note">Chọn bộ lọc hoặc nhập dữ liệu để xem báo cáo tổng.</p>';}
+  $('reportScope').textContent=scopeText();$('classPdf').disabled=$('exportPdf').disabled=pdfBusy||!rows.length;if($('schoolYear'))$('schoolYear').textContent=$('year').value.replace('-','–');if($('totalStats')){$('totalStats').innerHTML=rows.length?'<table><tbody>'+statRows(detailedStats(rows)).map(v=>'<tr><th scope="row">'+esc(v[0])+'</th><td>'+esc(v[1])+'</td></tr>').join('')+'</tbody></table>':'<p class="total-note">Chọn bộ lọc hoặc nhập dữ liệu để xem báo cáo tổng.</p>';}
   $('subjectReports').innerHTML=reportList.length?reportList.map((r,i)=>`<article class="card subject-report"><div class="cardtitle"><div><h2>${esc(r.subject)}</h2><p>${number(r.stats.n)} lượt điểm · ${number(r.stats.students)} học sinh · ${unique(r.data.map(x=>x.class)).length} lớp${demo?' · Minh họa':''}</p></div><span class="subjectbadge">Phổ điểm 0–10</span></div><div class="subject-content"><div><div class="histogram"><canvas id="hist-${i}" role="img" aria-label="Phổ điểm ${esc(r.subject)}"></canvas></div><details><summary>Xem tần số từng khoảng điểm</summary><div class="tablewrap"><table><thead><tr><th>Khoảng điểm</th><th>Số lượt</th><th>Tỷ lệ (%)</th></tr></thead><tbody>${r.hist.labels.map((label,j)=>`<tr><td>${esc(label)}</td><td>${r.hist.values[j]}</td><td>${number(r.hist.values[j]/r.stats.n*100)}</td></tr>`).join('')}</tbody></table></div></details></div><div class="subject-statistics"><table><caption>Thống kê ${esc(r.subject)}</caption><tbody>${statRows(r.stats).map(v=>`<tr><th scope="row">${esc(v[0])}</th><td>${esc(v[1])}</td></tr>`).join('')}</tbody></table></div></div><p class="reportfoot">Các tỷ lệ tính trên lượt điểm. Khi chọn nhiều kỳ, một học sinh có thể có nhiều lượt điểm. Các mức điểm đồng tần số cùng được tính là mức phổ biến.</p></article>`).join(''):'<div class="card no-report">Chưa có dữ liệu theo bộ lọc. Chọn khối hoặc nhập Excel để xem phổ điểm từng môn.</div>';
   for(let i=0;i<reportList.length;i++)subjectCharts.push(new Chart($('hist-'+i),histogramConfig(reportList[i].hist,chartType)));
   classReportPage=0;renderClassDetails();
@@ -37,12 +37,26 @@ function buildExportJobs(rows){
  }return jobs;
 }
 
+function classPages(rows){
+ const classes=new Map();
+ for(const r of rows){
+  const key=JSON.stringify([r.year,r.grade,r.class]);
+  if(!classes.has(key))classes.set(key,[]);
+  classes.get(key).push(r);
+ }
+ return [...classes.values()].sort((a,b)=>a[0].grade-b[0].grade||a[0].class.localeCompare(b[0].class,'vi',{numeric:true})).map(data=>{
+  const subjects=unique(data.map(r=>r.subject));
+  const job=subjects.length===1?buildExportJobs(data)[0]:{data,grade:data[0].grade,subjects,subject:'Tổng hợp'};
+  return {...job,klass:data[0].class};
+ });
+}
 async function exportPDF(options=null){
- const custom=options&&Array.isArray(options.rows),dataSource=custom?options.rows:hasChosenReportScope()?baseFiltered():[];
+ const byClass=options?.byClass===true,trigger=$(byClass?'classPdf':'exportPdf');
+ const custom=options&&Array.isArray(options.rows),dataSource=custom?options.rows:byClass?filtered():hasChosenReportScope()?baseFiltered():[];
  if(pdfBusy)throw Error('Đang tạo PDF khác, hãy thử lại.');if(!dataSource.length)return;
  if(!window.jspdf)return toast('Chưa tải được bộ tạo PDF. Hãy tải lại trang.');
- pdfBusy=true;$('exportPdf').disabled=true;$('exportPdf').textContent='Đang tạo PDF…';
- const allData=dataSource.map(r=>({...(window.HTB_TN2027?.resolve(r)||r)})),jobs=buildExportJobs(allData),kind=chartType,metric=$('metric').value,threshold=settings.threshold,isDemo=custom?false:demo,title=custom?options.title:$('customTitle').value.trim()||'PHỔ ĐIỂM & BÁO CÁO TỔNG',width=Number($('binWidth').value),scopeParts=custom?options.scopeParts:[$('year').value,picked('period').join(', ')||'Tất cả kỳ',picked('class').length?'Lớp '+picked('class').join(', '):'Tất cả lớp'];
+ pdfBusy=true;$('classPdf').disabled=$('exportPdf').disabled=true;trigger.textContent='Đang tạo PDF…';
+ const allData=dataSource.map(r=>({...(window.HTB_TN2027?.resolve(r)||r)})),jobs=byClass?classPages(allData):buildExportJobs(allData),kind=chartType,metric=$('metric').value,threshold=settings.threshold,isDemo=custom?false:demo,title=custom?options.title:$('customTitle').value.trim()||'PHỔ ĐIỂM & BÁO CÁO TỔNG',width=Number($('binWidth').value),scopeParts=custom?options.scopeParts:[$('year').value,picked('period').join(', ')||'Tất cả kỳ',picked('class').length?'Lớp '+picked('class').join(', '):'Tất cả lớp'];
  try{
   if(!pdfFont&&window.HTB_PDF_FONT)pdfFont=window.HTB_PDF_FONT;
   if(!pdfFont){const res=await fetch('vendor/DejaVuSans.ttf');if(!res.ok)throw Error('Không tải được phông chữ tiếng Việt.');const bytes=new Uint8Array(await res.arrayBuffer());let str='';for(let i=0;i<bytes.length;i+=8192)str+=String.fromCharCode(...bytes.subarray(i,i+8192));pdfFont=btoa(str);}
@@ -59,14 +73,29 @@ async function exportPDF(options=null){
   for(let index=0;index<jobs.length;index++){
    const job=jobs[index];if(index)doc.addPage();
    doc.setTextColor(0,0,0);doc.setFont(headerFamily,headerFonts?'bold':'normal');doc.setFontSize(12);doc.text('TRƯỜNG THPT HỒ THỊ BI',14,12);
-   const reportHeading=(title==='PHỔ ĐIỂM & BÁO CÁO TỔNG'?'PHỔ ĐIỂM MÔN ':title+' - MÔN ')+job.subject.toLocaleUpperCase('vi')+(isDemo?' - MINH HỌA':'');
+   const reportHeading=byClass?((title==='PHỔ ĐIỂM & BÁO CÁO TỔNG'?'PHỔ ĐIỂM':title)+' — LỚP '+job.klass+' — '+(job.subjects?'TỔNG HỢP '+job.subjects.length+' MÔN':job.subject.toLocaleUpperCase('vi'))+(isDemo?' — MINH HỌA':'')):(title==='PHỔ ĐIỂM & BÁO CÁO TỔNG'?'PHỔ ĐIỂM MÔN ':title+' - MÔN ')+job.subject.toLocaleUpperCase('vi')+(isDemo?' - MINH HỌA':'');
    doc.setFontSize(14);const titleLines=doc.splitTextToSize(reportHeading,269);doc.text(titleLines,148.5,21,{align:'center'});
    const reportYears=unique(job.data.map(r=>r.year)).join(', '),reportPeriods=PERIODS.filter(p=>job.data.some(r=>r.period===p)).join(', '),periodY=21+titleLines.length*5.5;
    doc.setFontSize(10);const periodLines=doc.splitTextToSize((reportPeriods||'Tất cả kỳ')+' ('+reportYears+')',269);doc.text(periodLines,148.5,periodY,{align:'center'});
    doc.setFont(headerFamily,'normal');doc.setFontSize(8);const classScope=unique(job.data.map(r=>r.class)),scopeLabel='Khối '+job.grade+(classScope.length===1?' - Lớp '+classScope[0]:''),scopeY=periodY+periodLines.length*4.5;doc.text(scopeLabel,148.5,scopeY,{align:'center'});
    doc.setFont('VN','normal');doc.setTextColor(40,70,110);let y=scopeY+7;
 
-   if(job.split){
+   if(job.subjects){
+    const stats=detailedStats(job.data);
+    doc.setFontSize(9);
+    doc.text('Phổ điểm chung các môn  ·  '+stats.students+' học sinh  ·  '+stats.n+' lượt điểm  ·  Trung bình '+number(stats.avg),14,y);
+    const h=job.subjects.length>15?44:56;
+    await plot(job.data,14,y+3,269,h);
+    const body=job.subjects.map(subject=>{
+     const d=detailedStats(job.data.filter(r=>r.subject===subject));
+     return [subject,d.students,d.n,number(d.avg),number(d.min),number(d.max),d.under5,d.perfect,number(100*d.passed/d.n)+'%'];
+    });
+    const size=Math.min(9,(188-y-h)/(body.length+1)/0.61);
+    doc.autoTable({...tableBase,startY:y+h+7,tableWidth:269,
+     head:[['Môn học','Học sinh','Lượt điểm','ĐTB','Thấp nhất','Cao nhất','Dưới 5','Điểm 10','Đạt ≥ '+number(threshold)]],body,
+     styles:{...tableBase.styles,halign:'center',fontSize:size,cellPadding:size*0.095,overflow:'ellipsize'},
+     columnStyles:{0:{cellWidth:64,halign:'left'}}});
+   }else if(job.split){
     const full=detailedStats(job.data),meta='Tổng toàn môn: '+number(full.n)+' lượt điểm · ĐTB '+number(full.avg)+' · Chọn TN: '+number(job.panels[0].data.length)+' · Không chọn TN: '+number(job.panels[1].data.length)+' · Chưa khai báo: '+number(job.unmarked.length);
     doc.text(doc.splitTextToSize(meta,269),14,y);y+=7;
     // Each TN group keeps both summary statistics and the score-bin counts.
@@ -85,15 +114,18 @@ async function exportPDF(options=null){
     }
 
    }else{
-    doc.setFontSize(9);doc.text(job.panels[0].label,14,y);await plot(job.data,14,y+3,269,64);const stats=detailedStats(job.data),hist=scoreHistogram(job.data,width),tableY=y+73;doc.autoTable({...tableBase,startY:tableY,tableWidth:142,margin:{left:14,right:141,bottom:15},head:[['Báo cáo khối '+job.grade,'Số liệu']],body:[['Số lớp',String(unique(job.data.map(r=>r.class)).length)],...statRows(stats,threshold)],columnStyles:{0:{cellWidth:83},1:{cellWidth:59}}});
+    doc.setFontSize(9);doc.text(job.panels[0].label,14,y);await plot(job.data,14,y+3,269,64);const stats=detailedStats(job.data),hist=scoreHistogram(job.data,width),tableY=y+73;doc.autoTable({...tableBase,startY:tableY,tableWidth:142,margin:{left:14,right:141,bottom:15},head:[[byClass?'Báo cáo lớp '+job.klass:'Báo cáo khối '+job.grade,'Số liệu']],body:[['Số lớp',String(unique(job.data.map(r=>r.class)).length)],...statRows(stats,threshold)],columnStyles:{0:{cellWidth:83},1:{cellWidth:59}}});
     const pairs=hist.labels.length>25?3:2,binRows=[];for(let i=0;i<hist.labels.length;i+=pairs){const line=[];for(let j=0;j<pairs;j++)line.push(hist.labels[i+j]??'',hist.values[i+j]??'');binRows.push(line);}doc.autoTable({...tableBase,startY:tableY,tableWidth:119,margin:{left:164,right:14,bottom:15},head:[Array.from({length:pairs},()=>['Điểm','Số lượt']).flat()],body:binRows,styles:{...tableBase.styles,fontSize:7.2,cellPadding:1}});
    }
    doc.setFont('VN','normal');doc.setFontSize(7);doc.setTextColor(65,92,128);doc.text('Trang '+(index+1)+' / '+jobs.length,283,203,{align:'right'});
    if(doc.getNumberOfPages()!==index+1)throw Error('Tiêu đề hoặc thống kê quá dài ở '+job.subject+' khối '+job.grade+'. Rút gọn tiêu đề hoặc chọn phạm vi hẹp hơn.');
   }
-  if(custom)return doc.output('blob');doc.save((isDemo?'Minh_hoa_':'')+'Pho_diem_Theo_khoi_va_mon.pdf');toast('Đã xuất '+jobs.length+' trang, tách khối và môn; khối 12 tách Thi TN theo quy định.');
- }catch(e){if(custom)throw e;toast('Không tạo được PDF: '+e.message);}finally{pdfBusy=false;$('exportPdf').textContent='↓ PDF theo khối / môn';$('exportPdf').disabled=!filtered().length;}
+  if(custom)return doc.output('blob');
+  if(byClass){doc.save((isDemo?'Minh_hoa_':'')+'Pho_diem_moi_lop_mot_trang.pdf');toast('Đã xuất '+jobs.length+' lớp, mỗi lớp một trang.');return;}
+  doc.save((isDemo?'Minh_hoa_':'')+'Pho_diem_Theo_khoi_va_mon.pdf');toast('Đã xuất '+jobs.length+' trang, tách khối và môn; khối 12 tách Thi TN theo quy định.');
+ }catch(e){if(custom)throw e;toast('Không tạo được PDF: '+e.message);}finally{pdfBusy=false;$('classPdf').disabled=!filtered().length;$('classPdf').textContent='↓ PDF mỗi lớp 1 trang';$('exportPdf').textContent='↓ PDF theo khối / môn';$('exportPdf').disabled=!filtered().length;}
 }
 
+$('classPdf').onclick=()=>exportPDF({byClass:true});
 $('exportPdf').onclick=exportPDF;
 render();
