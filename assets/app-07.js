@@ -17,7 +17,31 @@ function refreshDependent(old){old=old||{class:picked('class'),subject:picked('s
 function unfilteredScope(){const y=$('year').value,p=picked('period'),g=picked('grade'),c=picked('class'),s=picked('subject');return source().filter(r=>r.year===y&&(!p.length||p.includes(r.period))&&(!g.length||g.includes(String(r.grade)))&&(!c.length||c.includes(r.class))&&(!s.length||s.includes(r.subject)));}
 function baseFiltered(){return window.scoreScope?.apply(unfilteredScope())??unfilteredScope();}
 function isGrade12Scope(){const g=picked('grade');if(g.length)return g.length===1&&g[0]==='12';if(!picked('class').length)return false;const a=source().filter(r=>r.year===$('year').value&&picked('class').includes(r.class));return a.length>0&&a.every(r=>Number(r.grade)===12);}
-function hasChosenReportScope(){return ['grade','subject','class'].some(id=>picked(id).length>0);}
+let reportMode='mixed';
+function setReportMode(mode){
+ reportMode=mode;
+ for(const btn of document.querySelectorAll('#scopeModes button')){
+  const active=btn.dataset.scope===mode;
+  btn.classList.toggle('primary',active);
+  btn.setAttribute('aria-pressed',String(active));
+ }
+ if(mode==='grade'){
+  const selectedClasses=picked('class');
+  if(selectedClasses.length&&!picked('grade').length){
+   const grades=new Set(unfilteredScope().map(r=>String(r.grade)));
+   for(const option of $('grade').options)option.selected=grades.has(option.value);
+  }
+  $('class').selectedIndex=-1;
+  refreshDependent();
+ }
+ $('class').closest('.filter-field').hidden=mode==='grade';
+ $('group').value=mode==='mixed'?'subject':mode;
+ $('reportSelectionHint').textContent=mode==='class'?'Chọn một hoặc nhiều lớp để xem phổ điểm. Có thể chọn khối trước để thu gọn danh sách lớp.':mode==='grade'?'Chọn một hoặc nhiều khối để xem phổ điểm của tất cả lớp trong khối.':'Chọn khối, môn hoặc lớp để xem phổ điểm. Chưa hiển thị báo cáo toàn trường.';
+ $('scopeHelp').textContent=mode==='class'?'Chỉ tính các lớp đã chọn.':mode==='grade'?'Tính tất cả lớp thuộc khối đã chọn.':'Có thể chọn nhiều khối, lớp hoặc môn.';
+ render();
+}
+for(const btn of document.querySelectorAll('#scopeModes button'))btn.onclick=()=>setReportMode(btn.dataset.scope);
+function hasChosenReportScope(){if(reportMode!=='mixed')return picked(reportMode).length>0;return ['grade','subject','class'].some(id=>picked(id).length>0);}
 function filtered(){if(!hasChosenReportScope())return [];const tn=isGrade12Scope()?$('thiTN').value:'';return baseFiltered().filter(r=>!tn||isCommonTNSubject(r.subject)||r.thiTN===tn);}
 function tnValue(r){return Number(r.grade)===12?(isCommonTNSubject(r.subject)?'Chung':r.thiTN||'Chưa khai báo'):'—';}
 function normalizeTN(v){const t=String(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').toLowerCase().replace(/\s+/g,' ').trim();return t==='chon'?'Chọn':t==='khong chon'?'Không chọn':t===''?'':null;}
@@ -28,7 +52,7 @@ function render(){
  window.scoreScope?.update();const awaitingScope=!hasChosenReportScope();$('reportSelectionHint').hidden=!awaitingScope;$('emptyChart').querySelector('h3').textContent=awaitingScope?'Chọn phạm vi để xem phổ điểm':'Biểu đồ bắt đầu từ dữ liệu';const showTN=isGrade12Scope()&&baseFiltered().some(r=>!isCommonTNSubject(r.subject));$('tnField').hidden=!showTN;if(!showTN)$('thiTN').value='';const unmarked=showTN?baseFiltered().filter(r=>!isCommonTNSubject(r.subject)&&!r.thiTN).length:0;$('tnNote').hidden=!showTN;$('tnNote').textContent=unmarked?number(unmarked)+' lượt điểm khối 12 chưa khai báo Thi TN. Các lượt này chỉ xuất hiện khi xem Tất cả. Bổ sung cột Thi_TN trong Excel và nhập lại.':'Thi TN lọc theo đăng ký của từng học sinh, từng môn. Chọn Tất cả để xem toàn bộ điểm khối 12.';
  const data=filtered(),s=summary(data),group=$('group').value;const students=new Set(data.map(r=>JSON.stringify([r.year,r.class,r.student]))).size;
  $('statCount').textContent=number(s.n);$('statStudents').textContent=number(students);$('thresholdLabel').textContent='Tỷ lệ điểm ≥ '+number(settings.threshold);$('statPass').textContent=s.n?number(s.passed/s.n*100)+'%':'—';$('statPassCount').textContent=s.n?number(s.passed)+' / '+number(s.n)+' lượt điểm':'Chưa có dữ liệu';$('statClasses').textContent=unique(data.map(r=>r.class)).length;$('statSubjects').textContent=unique(data.map(r=>r.subject)).length+' môn học';$('filterCount').textContent=number(s.n)+' lượt điểm'+(demo?' · Minh họa':'');$('demoBanner').hidden=!!records.length&&!demo;$('demoLoad').textContent=demo?'Thoát minh họa ↗':'Xem minh họa ↗';$('statScope').textContent=demo?'Dữ liệu giả lập':'Trong phạm vi bộ lọc';
- $('chartTitle').textContent=$('customTitle').value.trim()||'Phổ điểm thi';$('chartSubtitle').textContent=typeof scopeText==='function'?scopeText():$('year').value;$('emptyChart').hidden=!!s.n;if(chart){chart.destroy();chart=null;}
+ $('chartTitle').textContent=$('customTitle').value.trim()||'Phổ điểm thi';$('chartSubtitle').textContent=awaitingScope&&reportMode!=='mixed'?(reportMode==='class'?'Chưa chọn lớp':'Chưa chọn khối'):typeof scopeText==='function'?scopeText():$('year').value;$('emptyChart').hidden=!!s.n;if(chart){chart.destroy();chart=null;}
  if(typeof scoreHistogram==='function'){
  const hist=scoreHistogram(data,Number($('binWidth').value));if(s.n)chart=new Chart($('chart'),histogramConfig(hist,chartType));
  const groups=buildGroups(data,group);tableRows=groups.map(g=>{const rows=data.filter(r=>r[group]===g.name),d=detailedStats(rows);return [g.name,d.n,d.students,d.min,d.max,d.avg,d.median,d.under5,d.perfect,d.passed/d.n*100];});
@@ -53,10 +77,22 @@ function toggleDemo(){if(demo){demo=false;}else{demo=true;demoRecords=[];for(let
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>showPage(b.dataset.page));
 for(const id of ['importData','pickFile'])$(id).onclick=()=>$('fileInput').click();$('fileInput').onchange=e=>importFile(e.target.files[0]);
 const drop=$('dropzone');drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag');};drop.ondragleave=()=>drop.classList.remove('drag');drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');importFile(e.dataTransfer.files[0]);};
-for(const id of ['year','period','grade','class','subject'])$(id).onchange=e=>{if(id==='year'){$('thiTN').value='';for(const field of ['grade','subject','class'])opts(field,[],[]);refreshFilters();$('group').value='subject';}else if(id==='grade'){$('thiTN').value='';refreshDependent({class:[],subject:[]});$('group').value='subject';}else if(id==='subject'){refreshDependent({class:[],subject:picked('subject')});$('group').value=picked('subject').length?'class':'subject';}else if(id==='period'){refreshDependent();}render();};
+for(const id of ['year','period','grade','class','subject'])$(id).onchange=()=>{
+ if(id==='year'){
+  $('thiTN').value='';
+  for(const field of ['grade','subject','class'])opts(field,[],[]);
+  refreshFilters();
+ }else if(id==='grade'||id==='subject'||id==='period'){
+  if(id==='grade')$('thiTN').value='';
+  refreshDependent();
+ }
+ if(reportMode!=='mixed')$('group').value=reportMode;
+ else if(id!=='period'&&id!=='class')$('group').value=picked('subject').length?'class':'subject';
+ render();
+};
 $('thiTN').onchange=render;$('goData').onclick=()=>showPage('data');$('group').onchange=render;$('metric').onchange=render;$('customTitle').oninput=render;
 function setChartType(t){chartType=t==='pie'?'pie':'bar';document.querySelectorAll('[data-chart]').forEach(b=>b.classList.toggle('selected',b.dataset.chart===chartType));render();}
-document.querySelectorAll('[data-chart]').forEach(b=>b.onclick=()=>setChartType(b.dataset.chart));$('resetFilters').onclick=()=>{refreshFilters(true);render();};$('demoLoad').onclick=toggleDemo;
+document.querySelectorAll('[data-chart]').forEach(b=>b.onclick=()=>setChartType(b.dataset.chart));$('resetFilters').onclick=()=>{refreshFilters(true);setReportMode('mixed');};$('demoLoad').onclick=toggleDemo;
 $('exportPng').onclick=()=>{if(!chart)return;const canvas=document.createElement('canvas');canvas.width=1500;canvas.height=900;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,1500,900);ctx.fillStyle='#172554';ctx.font='bold 28px Arial';ctx.fillText($('chartTitle').textContent,50,55,1400);ctx.font='17px Arial';ctx.fillText($('chartSubtitle').textContent,50,90,1400);const ratio=$('chart').width/$('chart').height,h=Math.min(670,1400/ratio),w=h*ratio;ctx.drawImage($('chart'),(1500-w)/2,130,w,h);ctx.font='15px Arial';ctx.fillText($('chartNote').textContent,50,865,1400);const a=document.createElement('a');a.download=(demo?'Minh_hoa_':'')+'Bieu_do.png';canvas.toBlob(blob=>{if(!blob)return toast('Không tạo được ảnh. Hãy thử lại.');const url=URL.createObjectURL(blob);a.href=url;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);},'image/png');};
 $('exportSummary').onclick=()=>exportBook([['Thống kê điểm thi'],[scopeText()],['Ngưỡng điểm',settings.threshold],[LABELS[$('group').value],'Lượt điểm','Học sinh','Thấp nhất','Cao nhất','Điểm trung bình','Trung vị','Dưới 5','Điểm 10','Đạt ngưỡng (%)'],...tableRows],(demo?'Minh_hoa_':'')+'Thong_ke_diem.xlsx','Thong_ke');
 for(const id of ['backup','backupSettings'])$(id).onclick=backup;$('prev').onclick=()=>{page--;renderRaw();};$('next').onclick=()=>{page++;renderRaw();};

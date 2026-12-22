@@ -17,14 +17,33 @@
     return [...box.querySelectorAll('input:checked')].map(input => input.value);
   }
 
+  function scopeLabel() {
+    const [year, period, grade, subject] = fields.map(field => field.value);
+    return [year, period, grade === '*' ? 'Tất cả khối' : 'Khối ' + grade,
+      subject === '*' ? 'Tất cả môn' : subject].join(' · ');
+  }
+
+  function chosenRows() {
+    const [year, period, grade, subject] = fields.map(field => field.value);
+    const classes = new Set(selected());
+    return records.filter(r => r.year === year && r.period === period &&
+      (grade === '*' || String(r.grade) === grade) &&
+      (subject === '*' || r.subject === subject) && classes.has(r.class));
+  }
+
   function updateStatus() {
     const names = selected();
     const total = names.reduce((sum, name) => sum + groups.get(name), 0);
     const allowed = cloudRole === 'editor' && cloudActive && KEY === 'hoclieu.v1';
     button.disabled = !allowed || cloudBusy || cloudConflict || loading || !total;
+    $('delWhole').disabled = !fields[0].value || !fields[1].value || !allowed || cloudBusy || cloudConflict || loading;
+    $('delBackup').disabled = !allowed || !total || loading || cloudBusy || cloudConflict;
+    const whole = total && fields[2].value === '*' && fields[3].value === '*' && names.length === groups.size;
+    button.textContent = whole ? 'Xóa toàn bộ đợt ' + fields[1].value : 'Xóa điểm đã chọn';
     $('delStatus').textContent = !allowed ? 'Vào Kho dữ liệu Cloudflare và xác thực bằng mã quản lý để xóa điểm.'
       : cloudConflict ? 'Có xung đột đồng bộ. Kiểm tra Kho dữ liệu Cloudflare trước khi xóa.'
-      : 'Đã chọn ' + names.length + ' lớp · ' + number(total) + ' lượt điểm.';
+      : total ? scopeLabel() + ' · ' + names.length + ' lớp · ' + number(total) + ' lượt điểm sẽ bị xóa.'
+      : 'Chọn năm học, đợt và phạm vi cần xóa.';
   }
 
   function rebuild(changed = -1) {
@@ -35,11 +54,11 @@
       const values = [...new Set(rows.map(row => String(row[keys[i]])))].sort((a,b) =>
         i === 1 ? PERIODS.indexOf(a) - PERIODS.indexOf(b) : a.localeCompare(b,'vi',{numeric:true}));
       if (i > changed) {
-        options(field, values, ['Chọn năm học','Chọn kỳ','Chọn khối','Chọn môn'][i], changed === -1);
-        if (i === 3 && values.length) field.add(new Option('Tất cả môn trong khối', '*'), 1);
+        options(field, values, ['Chọn năm học','Chọn đợt','Chọn khối','Chọn môn'][i], changed === -1);
+        if (i >= 2 && values.length) field.add(new Option(i === 2 ? 'Tất cả khối' : 'Tất cả môn', '*'), 1);
       }
       const value = field.value;
-      if (!(i === 3 && value === '*')) rows = rows.filter(row => String(row[keys[i]]) === value);
+      if (!(i >= 2 && value === '*')) rows = rows.filter(row => String(row[keys[i]]) === value);
     });
     groups = new Map();
     for (const row of rows) groups.set(row.class, (groups.get(row.class) || 0) + 1);
@@ -63,24 +82,47 @@
     updateStatus();
   };
   panel.ontoggle = () => { if (panel.open) rebuild(); };
-  new MutationObserver(() => {
+  window.addEventListener('htb-cloud-status', () => {
     if (!panel.open) return;
     if (shownRecords !== records) rebuild();
     else updateStatus();
-  }).observe($('cloudBadge'), {childList:true, subtree:true});
+  });
+
+  $('delWhole').onclick = () => {
+    updateStatus(); if ($('delWhole').disabled) return;
+    if (shownRecords !== records) { rebuild(); return toast('Dữ liệu đã đổi. Vui lòng chọn lại.'); }
+    if (!fields[0].value || !fields[1].value) return;
+    fields[2].value = '*';
+    rebuild(2);
+    fields[3].value = '*';
+    rebuild(3);
+    $('delAll').click();
+  };
+
+  $('delBackup').onclick = () => {
+    if (shownRecords !== records) { rebuild(); return toast('Dữ liệu đã đổi. Vui lòng chọn lại.'); }
+    updateStatus();
+    if ($('delBackup').disabled) return;
+    const rows = chosenRows();
+    if (!rows.length) return;
+    exportBook([HEADERS,...rows.map(r=>[r.year,r.period,r.grade,r.class,r.subject,r.student,r.score,r.thiTN||''])],
+      'Sao_luu_'+fields[0].value+'_'+plainKey(fields[1].value)+'_'+rows.length+'_luot.xlsx');
+  };
 
   button.onclick = () => {
     if (shownRecords !== records) { rebuild(); return toast('Dữ liệu vừa thay đổi. Vui lòng chọn lại lớp.'); }
     updateStatus();
     if (button.disabled) return;
-    const [year, period, grade, subject] = fields.map(field => field.value);
-    const classes = new Set(selected());
-    const remaining = records.filter(r => !(r.year === year && r.period === period &&
-      String(r.grade) === grade && (subject === '*' || r.subject === subject) && classes.has(r.class)));
-    const count = records.length - remaining.length;
-    const scope = [year, period, 'Khối ' + grade, subject === '*' ? 'Tất cả môn' : subject].join(' · ');
-    const details = [...classes].map(name => name + ' (' + groups.get(name) + ')').join(', ');
-    if (!count || !confirm('Xóa ' + count + ' lượt điểm?\n' + scope + '\n' + details)) return;
+    const remove = new Set(chosenRows());
+    const count = remove.size;
+    if (!count) return;
+    const details = selected().map(name => name + ' (' + groups.get(name) + ')');
+    const message = [scopeLabel(), details.length + ' lớp · ' + number(count) + ' lượt điểm',
+      details.slice(0,12).join(', ') + (details.length > 12 ? '…' : ''),
+      'Thao tác sẽ đồng bộ lên kho chung và xóa cả điểm đã có từ trước trong phạm vi này.',
+      'Bạn có chắc muốn xóa?'].join('\n');
+    if (!confirm(message)) return;
+    const remaining = records.filter(r => !remove.has(r));
     if (!save(remaining)) return;
     records = remaining;
     demo = false;

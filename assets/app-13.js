@@ -7,7 +7,7 @@ try{const state=JSON.parse(localStorage.getItem(KEY)||'null')?.cloudSync;if(stat
 if(KEY==='hoclieu.public.v1')cloudState={endpoint:CLOUD_ENDPOINT,revision:null,dirty:false};
 function cloudLocalState(){return {...cloudState,dirty:cloudApplying?cloudState.dirty:true};}
 let cloudLastError=false;
-function cloudUpdateBadge(){$('cloudBadge').textContent=cloudBusy?'☁ Đang đồng bộ':cloudConflict?'☁ Cần xử lý dữ liệu':!cloudActive?'☁ Chưa xác thực':cloudLastError?'☁ Chưa đồng bộ':cloudState.dirty?'☁ Điểm chờ lưu':cloudRole?'☁ Đã đồng bộ':'☁ Chờ kết nối';}
+function cloudUpdateBadge(){$('cloudBadge').textContent=cloudBusy?'☁ Đang đồng bộ':cloudConflict?'☁ Cần xử lý dữ liệu':!cloudActive?'☁ Chưa xác thực':cloudLastError?'☁ Chưa đồng bộ':cloudState.dirty?'☁ Điểm chờ lưu':cloudRole?'☁ Đã đồng bộ':'☁ Chờ kết nối';window.dispatchEvent(new Event('htb-cloud-status'));}
 function cloudMessage(text,error=false){cloudLastError=error;$('cloudStatus').textContent=text;$('cloudStatus').classList.toggle('has-error',error);$('cloudBadge').title=text;cloudUpdateBadge();}
 function cloudButtons(){for(const id of ['cloudConnect','cloudDisconnect','cloudLoad','cloudSave'])$(id).disabled=cloudBusy;$('cloudLoad').disabled=cloudBusy||!cloudRole;$('cloudSave').disabled=cloudBusy||cloudRole!=='editor'||cloudConflict;cloudUpdateBadge();}
 function updateCloudMeta(data){$('cloudRemoteCount').textContent='Kho cloud: '+number(data.count||0)+' lượt điểm';$('cloudRevision').textContent='Phiên bản: '+data.revision+(data.updatedAt?' · '+new Date(data.updatedAt).toLocaleString('vi-VN'):'');}
